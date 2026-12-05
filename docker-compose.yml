@@ -75,6 +75,8 @@ services:
             --transfers 8 \
             --checkers 16 \
             --drive-acknowledge-abuse \
+            --exclude "/office/**" \
+            --exclude "/Office/**" \
             --log-level NOTICE; then
             echo "[$(date -Iseconds)] Mirror sync completed"
           else
