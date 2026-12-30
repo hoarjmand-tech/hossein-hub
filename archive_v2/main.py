@@ -701,9 +701,12 @@ def smart_metadata(text):
     confidence=min(0.98,0.58+0.12*score+(0.08 if issuer else 0)+(0.08 if number else 0))
     return {"category":category,"suggested_title":title,"confidence":confidence}
 
-def process_one():
+def process_one(target_id=""):
     with db() as con:
-        row=con.execute("SELECT * FROM documents WHERE deleted=0 AND ocr_status='pending' ORDER BY created_at LIMIT 1").fetchone()
+        if target_id:
+            row=con.execute("SELECT * FROM documents WHERE id=? AND deleted=0 AND ocr_status='pending'",(str(target_id),)).fetchone()
+        else:
+            row=con.execute("SELECT * FROM documents WHERE deleted=0 AND ocr_status='pending' ORDER BY created_at LIMIT 1").fetchone()
         if not row:return False
         con.execute("UPDATE documents SET ocr_status='processing',updated_at=? WHERE id=?",(now(),row["id"]))
     path=FILES/row["stored_name"]
@@ -1003,6 +1006,7 @@ DRIVE_REMOTE=os.getenv("DRIVE_REMOTE","hossein-drive").strip()
 # Empty means the real My Drive root. A folder ID is used only when the caller
 # explicitly browses that folder.
 DRIVE_ROOT_FOLDER_ID=os.getenv("DRIVE_ROOT_FOLDER_ID","").strip()
+DRIVE_REVIEW_PATH=os.getenv("DRIVE_REVIEW_PATH","Google Drive - Smart Renamed (Except Office)").strip().strip("/\\")
 RCLONE_CONFIG_FILE=os.getenv("RCLONE_CONFIG_FILE","/run/secrets/rclone/rclone.conf").strip()
 RCLONE_CONFIG_PASS=os.getenv("RCLONE_CONFIG_PASS","").strip()
 
@@ -1281,6 +1285,57 @@ def drive_import(payload:dict=Body(default={})):
     finally:
         upload.file.close()
     return result
+
+@app.post("/api/drive/review")
+def drive_review(payload:dict=Body(default={})):
+    """Run OCR for one Drive file and return a review suggestion."""
+    relative_path=str(payload.get("relative_path") or "").strip()
+    if re.search(r"(^|[/\\\\])office([/\\\\]|$)",relative_path,re.I):
+        raise HTTPException(403,"فولدر office از پردازش خارج است")
+    result=drive_import(payload)
+    did=str(result.get("id") or "").strip()
+    if not did:
+        raise HTTPException(502,"شناسهٔ سند محلی ایجاد نشد")
+    if not result.get("duplicate"):
+        process_one(did)
+    with db() as con:
+        row=con.execute("SELECT * FROM documents WHERE id=?",(did,)).fetchone()
+    if not row:
+        raise HTTPException(404,"سند بررسی‌شده پیدا نشد")
+    doc=dict(row)
+    doc["ocr_text"]=(doc.get("ocr_text") or "")[:12000]
+    return {"ok":True,"document":doc,"duplicate":bool(result.get("duplicate"))}
+
+@app.post("/api/drive/review-copy")
+def drive_review_copy(payload:dict=Body(default={})):
+    """Create a renamed Drive copy; the source file remains untouched."""
+    relative_path=str(payload.get("relative_path") or "").strip()
+    if re.search(r"(^|[/\\\\])office([/\\\\]|$)",relative_path,re.I):
+        raise HTTPException(403,"فولدر office از پردازش خارج است")
+    file_id=str(payload.get("file_id") or "").strip()
+    name=str(payload.get("name") or "").strip()
+    folder_id=str(payload.get("folder_id") or "").strip()
+    modified=str(payload.get("modifiedTime") or "").strip()
+    if not file_id or not name:
+        raise HTTPException(400,"شناسهٔ فایل لازم است")
+    document_id=str(payload.get("document_id") or "").strip()
+    suggested=""
+    if document_id:
+        with db() as con:
+            row=con.execute("SELECT smart_filename FROM documents WHERE id=?",(document_id,)).fetchone()
+        if row:
+            suggested=str(row["smart_filename"] or "").strip()
+    new_name=clean_filename(payload.get("new_name") or suggested)
+    if not new_name or new_name in (".","..") or "/" in new_name or "\\" in new_name:
+        raise HTTPException(400,"نام جدید فایل معتبر نیست")
+    target_path=str(payload.get("target_path") or DRIVE_REVIEW_PATH).strip().strip("/\\")
+    if not target_path or re.search(r"(^|[/\\\\])office([/\\\\]|$)",target_path,re.I):
+        raise HTTPException(400,"مسیر خروجی معتبر نیست")
+    path,_=_drive_cached_file(file_id,name,folder_id,modified,relative_path)
+    target=f"{DRIVE_REMOTE}:{target_path}/{new_name}"
+    _rclone_run(["copyto",str(path),target,"--metadata"],180)
+    audit("drive_review_copy",document_id or None,"drive-review",f"{name} -> {target_path}/{new_name}")
+    return {"ok":True,"copied":True,"name":new_name,"target_path":target_path,"source_name":name}
 
 @app.post("/api/drive/rename")
 def drive_rename(payload:dict=Body(default={})):
