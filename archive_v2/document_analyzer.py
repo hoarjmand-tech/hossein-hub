@@ -150,8 +150,16 @@ def analyze_document(text,original_name=""):
     ext=Path(original_name or "").suffix.lower()
     if ext not in {".pdf",".jpg",".jpeg",".png",".webp",".tif",".tiff"}:ext=".pdf"
     parts=[date,doc_type,person,country,issuer,reference]
-    smart_filename="_".join(filter(None,(safe_part(x) for x in parts)))[:220]+ext
     title_parts=[doc_type]+([person] if person else [])+([issuer] if issuer and issuer.casefold() not in doc_type.casefold() else [])+([reference] if reference else [])
+    smart_base="_".join(filter(None,(safe_part(x) for x in parts)))
+    original_stem=safe_part(Path(original_name or "").stem)
+    # For Latin/German/numeric source names, keep the source name and add a
+    # Persian content descriptor so the copy is understandable in Drive.
+    if original_stem and not re.search(r"[\\u0600-\\u06ff]", Path(original_name or "").stem):
+        descriptor=safe_part(" - ".join(title_parts) or doc_type or "سند")
+        if descriptor:
+            smart_base=f"{descriptor}__{original_stem}"
+    smart_filename=(smart_base[:max(1,220-len(ext))]+ext)
     suggested_title=" - ".join(title_parts)
     confidence=min(0.97,0.32+min(0.32,len(found)*0.10)+(0.10 if issuer else 0)+(0.08 if date_found else 0)+(0.08 if reference else 0)+(0.08 if person else 0)+(0.04 if len(normalized)>=120 else 0))
     entities={"issuer":issuer,"date":date if date_found else "","reference":reference,"person_name":person,"person_confidence":round(person_conf,3),"identity_number":id_number,"country":country,"keywords":found,"confidence_reasons":reasons,"document_type_confidence":round(type_conf,3),"source_filename":original_name}
