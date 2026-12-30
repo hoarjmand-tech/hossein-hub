@@ -39,6 +39,16 @@
     </div>
   </div>
 </div>
+<div id="reviewModal" class="modal" onclick="reviewBg(event)">
+  <div class="sheet">
+    <div class="sheet-head"><b>بررسی هوشمند سند</b><button class="close" onclick="closeReview()">×</button></div>
+    <div id="reviewBody" style="padding:18px;overflow:auto;line-height:2"></div>
+    <div class="sheet-actions">
+      <button class="btn green" onclick="copyReviewed()">✓ ساخت کپی با نام پیشنهادی</button>
+      <button class="btn" onclick="closeReview()">فعلاً نگه‌دار</button>
+    </div>
+  </div>
+</div>
 <div id="toast" class="toast"></div>
 
 <script>
@@ -67,11 +77,48 @@ async function load(force=false){
       const sid=String(x.id).replace(/'/g,"\\'");
       const sname=String(x.name).replace(/'/g,"\\'");
       if(x.isDir)return '<article class="card" onclick="openFolder(\''+sid+'\',\''+sname+'\')"><div class="icon">'+iconFor(x)+'</div><div class="body"><b>'+esc(x.name)+'</b><small>'+esc(meta)+'</small></div><div class="actions"><button class="btn" onclick="event.stopPropagation();openFolder(\''+sid+'\',\''+sname+'\')">بازکردن</button></div></article>';
-      return '<article class="card" onclick="openFileById(\''+sid+'\')"><div class="icon">'+iconFor(x)+'</div><div class="body"><b>'+esc(x.name)+'</b><small>'+esc(meta)+'</small></div><div class="actions"><button class="btn green" onclick="event.stopPropagation();quickArchive(\''+sid+'\')">آرشیو</button><button class="btn" onclick="event.stopPropagation();openFileById(\''+sid+'\')">بازکردن</button></div></article>'
+      return '<article class="card" onclick="openFileById(\''+sid+'\')"><div class="icon">'+iconFor(x)+'</div><div class="body"><b>'+esc(x.name)+'</b><small>'+esc(meta)+'</small></div><div class="actions"><button class="btn green" onclick="event.stopPropagation();quickArchive(\''+sid+'\')">آرشیو</button><button class="btn" onclick="event.stopPropagation();reviewById(\''+sid+'\')">بررسی هوشمند</button><button class="btn" onclick="event.stopPropagation();openFileById(\''+sid+'\')">بازکردن</button></div></article>'
     }).join(''):'<div class="empty">این فولدر خالی است.</div>';
   }catch(e){$('status').textContent='';box.innerHTML='<div class="error">'+esc(e.message)+'</div>'}
 }
 function openFileById(id){const x=itemsById[id];if(x)openFile(x)}
+let reviewState=null;
+async function reviewById(id){
+  const x=itemsById[id]; if(!x||x.isDir)return;
+  toast('در حال OCR و تحلیل سند…');
+  try{
+    const d=await api('/api/drive/review',{file_id:x.id,name:x.name,folder_id:current||'',modifiedTime:x.modifiedTime||'',relative_path:[...stack.map(y=>y.name),x.name||''].filter(Boolean).join('/')});
+    reviewState={drive:x,doc:d.document};
+    renderReview();
+    $('reviewModal').classList.add('show');
+  }catch(e){alert(e.message)}
+}
+function renderReview(){
+  const d=reviewState.doc||{};
+  let ent={}; try{ent=JSON.parse(d.extracted_entities||'{}')}catch(e){}
+  const confidence=Math.round(Number(d.ai_confidence||d.suggestion_conf||0)*100);
+  const suggested=d.smart_filename||d.suggested_title||d.original_name||'';
+  $('reviewBody').innerHTML='<div style="display:grid;gap:12px">'+
+    '<div><small>نام فعلی</small><b style="display:block">'+esc(d.original_name||reviewState.drive.name)+'</b></div>'+
+    '<div><small>نوع سند</small><b style="display:block">'+esc(d.document_type||d.category||'نامشخص')+'</b></div>'+
+    '<div><small>صاحب/نام احتمالی</small><b style="display:block">'+esc(ent.person_name||d.entity_name||'نامشخص')+'</b></div>'+
+    '<div><small>اطمینان تحلیل: '+confidence+'٪</small></div>'+
+    '<label><small>نام پیشنهادی (قابل ویرایش)</small><input id="reviewName" value="'+esc(suggested)+'" style="width:100%;padding:11px;border:1px solid #dfe3ee;border-radius:10px;font:inherit"></label>'+
+    '<div style="background:#f7f8fc;padding:12px;border-radius:12px;font-size:12px"><b>متن استخراج‌شده:</b><br>'+esc((d.ocr_text||'').slice(0,1800)||'متن قابل استخراج نبود')+'</div>'+
+    '</div>';
+}
+function closeReview(){$('reviewModal').classList.remove('show');reviewState=null}
+function reviewBg(e){if(e.target===$('reviewModal'))closeReview()}
+async function copyReviewed(){
+  if(!reviewState)return;
+  const newName=$('reviewName')?.value?.trim(); if(!newName){alert('نام پیشنهادی خالی است');return}
+  const x=reviewState.drive,d=reviewState.doc;
+  try{
+    await api('/api/drive/review-copy',{document_id:d.id,file_id:x.id,name:x.name,folder_id:current||'',modifiedTime:x.modifiedTime||'',relative_path:[...stack.map(y=>y.name),x.name||''].filter(Boolean).join('/'),new_name:newName});
+    toast('کپی نام‌گذاری‌شده ساخته شد'); closeReview();
+  }catch(e){alert(e.message)}
+}
+
 function openFile(v){selected=v;$('fileTitle').textContent=selected.name;$('modal').classList.add('show');renderPreview()}
 function selectedRelativePath(){
   return [...stack.map(x=>x.name),selected?.name||''].filter(Boolean).join('/');
