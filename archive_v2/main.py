@@ -1296,7 +1296,14 @@ def drive_review(payload:dict=Body(default={})):
     did=str(result.get("id") or "").strip()
     if not did:
         raise HTTPException(502,"شناسهٔ سند محلی ایجاد نشد")
-    if not result.get("duplicate"):
+    with db() as con:
+        row=con.execute("SELECT * FROM documents WHERE id=?",(did,)).fetchone()
+        # A previous failed/empty OCR must be retried when the user explicitly
+        # presses Smart Review, especially for photographed documents.
+        if row and row["ocr_status"] in ("empty","failed"):
+            con.execute("UPDATE documents SET ocr_status='pending',updated_at=? WHERE id=?",(now(),did))
+            row=con.execute("SELECT * FROM documents WHERE id=?",(did,)).fetchone()
+    if row and row["ocr_status"]=="pending":
         process_one(did)
     with db() as con:
         row=con.execute("SELECT * FROM documents WHERE id=?",(did,)).fetchone()
