@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import BinaryIO
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, quote
 from urllib.request import Request as URLRequest, urlopen
 
 import magic
@@ -425,6 +425,11 @@ def init_db():
 
 def clean_filename(name):
     return Path(name or "document").name.replace("\x00","")[:240]
+
+def content_disposition(kind,name):
+    clean=clean_filename(name).replace('"',"").replace("\\","_").replace("\r","").replace("\n","")
+    ascii_name=re.sub(r"[^A-Za-z0-9._-]+","_",clean).strip("._") or "download"
+    return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(clean)}"
 
 def audit(action,document_id=None,source="system",details=""):
     try:
@@ -1213,7 +1218,7 @@ def _drive_file_response(file_id,name,folder_id="",download=False,modified="",re
                 "X-Drive-Preview":"converted-pdf",
                 "Cache-Control":"private, max-age=3600",
                 "Accept-Ranges":"bytes",
-                "Content-Disposition":f'inline; filename="{converted.name}"',
+                "Content-Disposition":content_disposition("inline",converted.name),
             }
             return FileResponse(converted,media_type="application/pdf",headers=headers)
 
@@ -1231,9 +1236,9 @@ def _drive_file_response(file_id,name,folder_id="",download=False,modified="",re
         "Accept-Ranges":"bytes",
     }
     if download:
-        headers["Content-Disposition"]=f'attachment; filename="{safe_name}"'
-        return FileResponse(path,media_type=mime,filename=safe_name,headers=headers)
-    headers["Content-Disposition"]=f'inline; filename="{safe_name}"'
+        headers["Content-Disposition"]=content_disposition("attachment",safe_name)
+        return FileResponse(path,media_type=mime,headers=headers)
+    headers["Content-Disposition"]=content_disposition("inline",safe_name)
     return FileResponse(path,media_type=mime,headers=headers)
 
 def _drive_path_target(name,folder_id=""):
