@@ -29,6 +29,11 @@ from fastapi.responses import FileResponse, HTMLResponse
 from starlette.background import BackgroundTask
 from pypdf import PdfReader
 from PIL import Image, ImageFilter, ImageOps
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except Exception:
+    pass
 
 ROOT=Path(os.getenv("ARCHIVE_ROOT","/data"))
 FILES=ROOT/"files"
@@ -59,7 +64,7 @@ def read_secret(path,env_name):
 DRIVE_TOKEN=read_secret(os.getenv("DRIVE_PUSH_TOKEN_FILE","/run/secrets/drive_push_token"),"DRIVE_PUSH_TOKEN")
 DRIVE_BROWSER_URL=os.getenv("DRIVE_BROWSER_URL","").strip()
 ALLOWED={
-    "application/pdf","image/jpeg","image/png","image/webp","image/tiff",
+    "application/pdf","image/jpeg","image/png","image/webp","image/tiff","image/heic","image/heif",
     "audio/mpeg","audio/mp3","audio/wav","audio/x-wav","audio/wave",
     "audio/mp4","audio/ogg","audio/webm","video/mp4","video/webm",
     "video/quicktime","video/x-matroska",
